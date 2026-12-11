@@ -100,6 +100,10 @@ async def test_profile_entry(request, hass: "HomeAssistant"):
 
 
 async def test_setup_concurrency(request, hass: "HomeAssistant"):
+    # Stable HA initializes already registered entries during the first component
+    # setup. Load the component before creating entries so this test controls
+    # their simultaneous setup rather than racing that automatic initialization.
+    assert await async_setup_component(hass, mlc.DOMAIN, {})
 
     # Build basic EmulatorBuildArgs from our traces with common config
     emulators_build_args = {
@@ -147,7 +151,18 @@ async def test_setup_concurrency(request, hass: "HomeAssistant"):
     for context in contexts:
         await context.__aenter__()
 
-    assert await async_setup_component(hass, mlc.DOMAIN, {})
+    assert all(
+        context.config_entry.state is ConfigEntryState.NOT_LOADED
+        for context in contexts
+    )
+
+    # Load all of them concurrently trying to emulate HA boot sequence
+    await asyncio.gather(
+        *[
+            hass.config_entries.async_setup(context.config_entry_id)
+            for context in contexts
+        ]
+    )
 
     api = ComponentApi.get(hass)
     merossprofile = api.profiles[profile_config[mc.KEY_USERID_]]
@@ -155,6 +170,7 @@ async def test_setup_concurrency(request, hass: "HomeAssistant"):
     mqttbroker = HostAddress.build(
         profile_config.get(mc.KEY_MQTTDOMAIN, tc.MOCK_PROFILE_MQTTDOMAIN_1)
     )
+
     merossconnection = merossprofile.mqttconnections[str(mqttbroker)]
 
     # ensure all setup in place

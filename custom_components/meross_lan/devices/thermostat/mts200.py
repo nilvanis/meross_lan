@@ -15,11 +15,11 @@ class Mts200Climate(MtsThermostatClimate):
     # MtsClimate class attributes
     SCHEDULE_NS = mn_t.Appliance_Control_Thermostat_Schedule
     MTS_MODE_TO_PRESET_MAP = {
-        mc.MTS200_MODE_MANUAL: MtsThermostatClimate.Preset.CUSTOM,
+        mc.MTS200_MODE_MANUAL: MtsThermostatClimate.Preset.NONE,
         mc.MTS200_MODE_HEAT: MtsThermostatClimate.Preset.COMFORT,
         mc.MTS200_MODE_COOL: MtsThermostatClimate.Preset.SLEEP,
         mc.MTS200_MODE_ECO: MtsThermostatClimate.Preset.AWAY,
-        mc.MTS200_MODE_AUTO: MtsThermostatClimate.Preset.AUTO,
+        mc.MTS200_MODE_AUTO: MtsThermostatClimate.Preset.NONE,
     }
     MTS_MODE_TO_TEMPERATUREKEY_MAP = {
         k: MtsThermostatClimate.SetPointNumber.KeyValue(v)
@@ -30,11 +30,16 @@ class Mts200Climate(MtsThermostatClimate):
     def flush_state(self, /):
         self.preset_mode = self.MTS_MODE_TO_PRESET_MAP.get(self._mts_mode)
         if self._mts_onoff:
-            self.hvac_mode = self.hvac_modes[1]
+            physical_hvac_mode = self.hvac_modes[1]
+            self.hvac_mode = (
+                MtsThermostatClimate.HVACMode.AUTO
+                if self._mts_mode == mc.MTS200_MODE_AUTO
+                else physical_hvac_mode
+            )
             self.hvac_action = (
                 (
                     MtsThermostatClimate.HVACAction.HEATING
-                    if self.hvac_mode == MtsThermostatClimate.HVACMode.HEAT
+                    if physical_hvac_mode == MtsThermostatClimate.HVACMode.HEAT
                     else MtsThermostatClimate.HVACAction.COOLING
                 )
                 if self._mts_active
@@ -44,6 +49,19 @@ class Mts200Climate(MtsThermostatClimate):
             self.hvac_mode = MtsThermostatClimate.HVACMode.OFF
             self.hvac_action = MtsThermostatClimate.HVACAction.OFF
         MtsThermostatClimate.flush_state(self)
+
+    async def async_set_hvac_mode(self, hvac_mode: MtsThermostatClimate.HVACMode):
+        if hvac_mode == MtsThermostatClimate.HVACMode.OFF:
+            await self.async_request_onoff(0)
+            return
+        if hvac_mode == MtsThermostatClimate.HVACMode.AUTO:
+            # The separate summer-mode switch selects the physical direction.
+            await self.async_request_preset(mc.MTS200_MODE_AUTO)
+            return
+        if self._mts_mode == mc.MTS200_MODE_AUTO:
+            await self.async_request_preset(mc.MTS200_MODE_MANUAL)
+            return
+        await self.async_request_onoff(1)
 
     async def async_set_temperature(self, /, **kwargs):
         mode = self._mts_mode

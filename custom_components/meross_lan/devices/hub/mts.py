@@ -46,11 +46,11 @@ class mts100(SubDevice, MtsClimate):
     # MtsClimate class attributes
     SCHEDULE_NS = mn_h.Appliance_Hub_Mts100_ScheduleB
     MTS_MODE_TO_PRESET_MAP = {
-        mc.MTS100_MODE_CUSTOM: MtsClimate.Preset.CUSTOM,
+        mc.MTS100_MODE_CUSTOM: MtsClimate.Preset.NONE,
         mc.MTS100_MODE_HEAT: MtsClimate.Preset.COMFORT,
         mc.MTS100_MODE_COOL: MtsClimate.Preset.SLEEP,
         mc.MTS100_MODE_ECO: MtsClimate.Preset.AWAY,
-        mc.MTS100_MODE_AUTO: MtsClimate.Preset.AUTO,
+        mc.MTS100_MODE_AUTO: MtsClimate.Preset.NONE,
     }
     # when setting target temp we'll set an appropriate payload key
     # for the mts100 depending on current 'preset' mode.
@@ -95,7 +95,11 @@ class mts100(SubDevice, MtsClimate):
     def flush_state(self, /):
         self.preset_mode = self.MTS_MODE_TO_PRESET_MAP.get(self._mts_mode)
         if self._mts_onoff:
-            self.hvac_mode = MtsClimate.HVACMode.HEAT
+            self.hvac_mode = (
+                MtsClimate.HVACMode.AUTO
+                if self._mts_mode == mc.MTS100_MODE_AUTO
+                else MtsClimate.HVACMode.HEAT
+            )
             if self.switch_patch_hvacaction.is_on:
                 # locally compute the state of the valve ignoring what's being
                 # reported in self._mts_active (see #331)
@@ -117,6 +121,19 @@ class mts100(SubDevice, MtsClimate):
             self.hvac_mode = MtsClimate.HVACMode.OFF
             self.hvac_action = MtsClimate.HVACAction.OFF
         MtsClimate.flush_state(self)
+
+    @override
+    async def async_set_hvac_mode(self, hvac_mode: MtsClimate.HVACMode):
+        if hvac_mode == MtsClimate.HVACMode.OFF:
+            await self.async_request_onoff(0)
+            return
+        if hvac_mode == MtsClimate.HVACMode.AUTO:
+            await self.async_request_preset(mc.MTS100_MODE_AUTO)
+            return
+        if self._mts_mode == mc.MTS100_MODE_AUTO:
+            await self.async_request_preset(mc.MTS100_MODE_CUSTOM)
+            return
+        await self.async_request_onoff(1)
 
     async def async_set_temperature(self, **kwargs):
         if (

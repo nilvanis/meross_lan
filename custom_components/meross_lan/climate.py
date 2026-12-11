@@ -22,11 +22,11 @@ if TYPE_CHECKING:
 class MtsClimate(ParserEntity, climate.ClimateEntity):
 
     class Preset(enum.StrEnum):
-        CUSTOM = "custom"
+        NONE = climate.PRESET_NONE
+        """No setpoint preset: the HVAC mode selects manual or schedule."""
         COMFORT = climate.PRESET_COMFORT
         SLEEP = climate.PRESET_SLEEP
         AWAY = climate.PRESET_AWAY
-        AUTO = "auto"
 
     class AdjustNumber(NumberParser):
 
@@ -368,7 +368,7 @@ class MtsClimate(ParserEntity, climate.ClimateEntity):
     SET_TEMP_FORCE_MANUAL_MODE = True
     """Determines the behavior of async_set_temperature."""
     # HA core entity attributes:
-    _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
+    _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO]
     _attr_preset_modes = list(Preset)
     _attr_supported_features = (
         climate.ClimateEntityFeature.PRESET_MODE
@@ -520,7 +520,11 @@ class MtsClimate(ParserEntity, climate.ClimateEntity):
         await self.async_request_onoff(1)
 
     async def async_set_preset_mode(self, preset_mode: str):
-        mode = reverse_lookup(self.MTS_MODE_TO_PRESET_MAP, preset_mode)
+        if preset_mode == self.preset_mode:
+            # Keep the device mode so that 'none' does not leave a schedule.
+            mode = self._mts_mode
+        else:
+            mode = reverse_lookup(self.MTS_MODE_TO_PRESET_MAP, preset_mode)
         if mode is not None:
             await self.async_request_preset(mode)
 

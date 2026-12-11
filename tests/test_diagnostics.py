@@ -71,6 +71,10 @@ async def test_mqtthub_tracing(
 ):
     async with helpers.MQTTHubEntryMocker(request, hass) as context:
         await _async_configure_options_tracing(context)
+        # MQTT uses an untracked task for its delayed subscriptions. Flush it
+        # and await all fake broker ACKs before large tracing clock jumps can
+        # overtake the ten-second acknowledgment timeout.
+        await hamqtt_mock.haclient_mock._subscribe_debouncer.async_execute()
         await _async_run_tracing(context, time_mock)
 
 

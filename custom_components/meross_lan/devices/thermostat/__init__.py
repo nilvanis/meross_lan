@@ -224,10 +224,12 @@ class MtsSummerMode(SwitchParser):
         mc.MTS200_SUMMERMODE_HEAT: [
             MtsClimate.HVACMode.OFF,
             MtsClimate.HVACMode.HEAT,
+            MtsClimate.HVACMode.AUTO,
         ],
         mc.MTS200_SUMMERMODE_COOL: [
             MtsClimate.HVACMode.OFF,
             MtsClimate.HVACMode.COOL,
+            MtsClimate.HVACMode.AUTO,
         ],
     }
     _attr_name = "Summer mode"

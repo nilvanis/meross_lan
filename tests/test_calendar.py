@@ -309,7 +309,16 @@ async def test_calendar_websocket(request, hass: "HomeAssistant", hass_ws_client
         assert result["success"], result
         valve.check_day("tue", [[360, A], [540, T], [540, C]])
         # errors are reported with their message
-        result = await _send("delete", uid="wed#9")
+        # HA logs this deliberately invalid request as an error as well as
+        # returning it over the websocket. Verify that exact expected log.
+        with patch("homeassistant.components.calendar._LOGGER.error") as expected_error:
+            result = await _send("delete", uid="wed#9")
+        expected_error.assert_called_once()
+        message, error = expected_error.call_args.args
+        assert (
+            message % error
+            == "Error handling Calendar Event call: Invalid event uid: wed#9"
+        )
         assert not result["success"]
         assert result["error"]["message"] == "Invalid event uid: wed#9"
 

@@ -1,5 +1,9 @@
 from homeassistant.components import climate as haec
-from homeassistant.components.climate import ClimateEntity, HVACMode
+from homeassistant.components.climate import (
+    ClimateEntity,
+    ClimateEntityFeature,
+    HVACMode,
+)
 
 from custom_components.meross_lan.climate import MtsClimate
 from custom_components.meross_lan.devices import thermostat as mts
@@ -18,38 +22,32 @@ from custom_components.meross_lan.merossclient.protocol.namespaces import (
 from tests.entities import EntityComponentTest
 
 HVAC_MODES: dict[type[MtsClimate], set[HVACMode]] = {
-    mts100: {HVACMode.OFF, HVACMode.HEAT},
-    mts150: {HVACMode.OFF, HVACMode.HEAT},
-    Mts200Climate: {HVACMode.OFF},  # heat/cool depends on summer mode
-    Mts300Climate: {HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL, HVACMode.HEAT_COOL},
+    mts100: {HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO},
+    mts150: {HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO},
+    Mts200Climate: {HVACMode.OFF, HVACMode.AUTO},  # heat/cool depends on summer mode
+    Mts300Climate: {
+        HVACMode.OFF,
+        HVACMode.HEAT,
+        HVACMode.COOL,
+        HVACMode.HEAT_COOL,
+        HVACMode.AUTO,
+    },
     Mts960Climate: {HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL, HVACMode.AUTO},
 }
 
-PRESET_MODES: dict[type[MtsClimate], set] = {
-    mts100: {
-        mc.MTS100_MODE_CUSTOM,
-        mc.MTS100_MODE_HEAT,
-        mc.MTS100_MODE_COOL,
-        mc.MTS100_MODE_ECO,
-        mc.MTS100_MODE_AUTO,
-    },
-    mts150: {
-        mc.MTS100_MODE_CUSTOM,
-        mc.MTS100_MODE_HEAT,
-        mc.MTS100_MODE_COOL,
-        mc.MTS100_MODE_ECO,
-        mc.MTS100_MODE_AUTO,
-    },
-    Mts200Climate: {
-        mc.MTS200_MODE_HEAT,
-        mc.MTS200_MODE_COOL,
-        mc.MTS200_MODE_ECO,
-        mc.MTS200_MODE_AUTO,
-        mc.MTS200_MODE_MANUAL,
-    },
-    Mts300Climate: {
-        mc.MTS300_WORK_MANUAL,
-        mc.MTS300_WORK_SCHEDULE,
+PRESET_MODES: dict[type[MtsClimate], set[str]] = {
+    mts100: {"none", "comfort", "sleep", "away"},
+    mts150: {"none", "comfort", "sleep", "away"},
+    Mts200Climate: {"none", "comfort", "sleep", "away"},
+    Mts300Climate: set(),
+    Mts960Climate: {
+        "heating",
+        "cooling",
+        "schedule_heating",
+        "schedule_cooling",
+        "timer_cycle",
+        "timer_countdown_on",
+        "timer_countdown_off",
     },
 }
 
@@ -78,20 +76,15 @@ class EntityTest(EntityComponentTest):
         expected_hvac_modes = HVAC_MODES[entity.__class__]
         assert expected_hvac_modes.issubset(entity_hvac_modes)
 
-        try:
-            class_preset_modes = PRESET_MODES[entity.__class__]
-            entity_preset_modes = set(entity.preset_modes)
-            expected_preset_modes = {
-                entity.MTS_MODE_TO_PRESET_MAP[mts_mode]
-                for mts_mode in class_preset_modes
-            }
-            assert expected_preset_modes == entity_preset_modes
-        except KeyError:
-            # likely an Mts960
-            assert (
-                type(entity) is Mts960Climate
-            ), f"Class: <>{entity.__class__} is not Mts960Climate"
-            # TODO custom checking here..
+        expected_preset_modes = PRESET_MODES[entity.__class__]
+        assert set(entity.preset_modes) == expected_preset_modes
+        assert bool(expected_preset_modes) == bool(
+            entity.supported_features & ClimateEntityFeature.PRESET_MODE
+        )
+        assert "auto" not in entity.preset_modes
+
+        # Thermostat identity survives the v6 parser hierarchy changes.
+        assert entity.unique_id == f"{entity.parent.id}_{entity.index.slug}"
 
         if mn.Appliance_Control_Sensor_Latest in self.ability:
             # this is prone to false checks depending on the
@@ -106,7 +99,11 @@ class EntityTest(EntityComponentTest):
                 ].parsers[entity.index]
             )
             await switch_summermode.async_turn_on()
-            assert entity.hvac_modes == [haec.HVACMode.OFF, haec.HVACMode.COOL]
+            assert entity.hvac_modes == [
+                haec.HVACMode.OFF,
+                haec.HVACMode.COOL,
+                haec.HVACMode.AUTO,
+            ]
             for hvac_mode in entity.hvac_modes:
                 await self.async_service_call_check(
                     haec.SERVICE_SET_HVAC_MODE,
@@ -114,7 +111,11 @@ class EntityTest(EntityComponentTest):
                     {haec.ATTR_HVAC_MODE: hvac_mode},
                 )
             await switch_summermode.async_turn_off()
-            assert entity.hvac_modes == [haec.HVACMode.OFF, haec.HVACMode.HEAT]
+            assert entity.hvac_modes == [
+                haec.HVACMode.OFF,
+                haec.HVACMode.HEAT,
+                haec.HVACMode.AUTO,
+            ]
             for hvac_mode in entity.hvac_modes:
                 await self.async_service_call_check(
                     haec.SERVICE_SET_HVAC_MODE,

@@ -108,10 +108,8 @@ class Mts300Climate(MtsThermostatClimate):
     # MtsClimate class attributes
     SCHEDULE_NS = mn_t.Appliance_Control_Thermostat_ScheduleB
     # TODO: customize parsing of native payload since we have 2 temperatures
-    MTS_MODE_TO_PRESET_MAP = {
-        mc.MTS300_WORK_MANUAL: MtsThermostatClimate.Preset.CUSTOM,
-        mc.MTS300_WORK_SCHEDULE: MtsThermostatClimate.Preset.AUTO,
-    }
+    # Schedule is HVAC AUTO; manual operation is HEAT, COOL or HEAT_COOL.
+    MTS_MODE_TO_PRESET_MAP = {}
 
     # Mts300Climate class attributes
     HVAC_MODE_TO_MODE_MAP = {
@@ -156,11 +154,13 @@ class Mts300Climate(MtsThermostatClimate):
 
     # HA core entity attributes:
     _attr_fan_modes = list(FAN_MODE_TO_FAN_SPEED_MAP)
-    _attr_hvac_modes = list(HVAC_MODE_TO_MODE_MAP)
+    _attr_hvac_modes = [
+        *HVAC_MODE_TO_MODE_MAP,
+        MtsThermostatClimate.HVACMode.AUTO,
+    ]
     _attr_preset_modes = list(MTS_MODE_TO_PRESET_MAP.values())
     _attr_supported_features = (
-        MtsThermostatClimate.ClimateEntityFeature.PRESET_MODE
-        | MtsThermostatClimate.ClimateEntityFeature.TARGET_TEMPERATURE
+        MtsThermostatClimate.ClimateEntityFeature.TARGET_TEMPERATURE
         | getattr(MtsThermostatClimate.ClimateEntityFeature, "TURN_OFF", 0)
         | getattr(MtsThermostatClimate.ClimateEntityFeature, "TURN_ON", 0)
         | MtsThermostatClimate.ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
@@ -241,9 +241,20 @@ class Mts300Climate(MtsThermostatClimate):
             return self.native_target_temperature_low
 
     async def async_set_hvac_mode(self, hvac_mode: MtsThermostatClimate.HVACMode):
-        await self.async_request_parse_ex(
-            {mc.KEY_MODE: self.HVAC_MODE_TO_MODE_MAP[hvac_mode]}
-        )
+        if hvac_mode == MtsThermostatClimate.HVACMode.AUTO:
+            # Physical mode selects heat/cool; work selects the schedule.
+            await self.async_request_parse_ex(
+                {
+                    mc.KEY_MODE: self._mts_mode or mc.MTS300_MODE_AUTO,
+                    "work": mc.MTS300_WORK_SCHEDULE,
+                }
+            )
+            return
+
+        payload = {mc.KEY_MODE: self.HVAC_MODE_TO_MODE_MAP[hvac_mode]}
+        if hvac_mode != MtsThermostatClimate.HVACMode.OFF:
+            payload["work"] = mc.MTS300_WORK_MANUAL
+        await self.async_request_parse_ex(payload)
 
     async def async_set_temperature(self, **kwargs):
         format_temp = lambda t: round(t * self.temperature_scale)
@@ -257,7 +268,7 @@ class Mts300Climate(MtsThermostatClimate):
         target_temp_high = kwargs.get(self.ATTR_TARGET_TEMP_HIGH)
 
         # Make sure the combination of arguments passed is sane
-        if target_temp and mode == MtsThermostatClimate.HVACMode.HEAT_COOL:
+        if target_temp and mode == mc.MTS300_MODE_AUTO:
             raise ValueError(
                 "set_temperature cannot accept a single temperature parameter in 'heat_cool' mode"
             )
@@ -411,6 +422,9 @@ class Mts300Climate(MtsThermostatClimate):
                         or MtsThermostatClimate.HVACAction.IDLE
                     )
                     self.native_target_temperature = None
+
+            if self.is_mts_scheduled():
+                self.hvac_mode = MtsThermostatClimate.HVACMode.AUTO
 
             self.flush_state()
         except Exception as e:
